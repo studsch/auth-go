@@ -3,8 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -33,9 +33,9 @@ func (r *pgRepo) CreateUser(ctx context.Context, user *domain.User) (*domain.Use
 	); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return nil, errors.New("pgRepo.CreateUser -> user with this login exists")
+			return nil, domain.ErrAlreadyExists
 		}
-		return nil, fmt.Errorf("pgRepo.CreateUser -> %w", err)
+		return nil, err
 	}
 	return u, nil
 }
@@ -51,7 +51,10 @@ func (r *pgRepo) GetUserByLogin(ctx context.Context, login string) (*domain.User
 		&u.ID, &u.Login, &u.PasswordHash, &u.PasswordVersion,
 		&u.Nickname, &u.CreatedAt, &u.UpdatedAt,
 	); err != nil {
-		return nil, fmt.Errorf("pgRepo.GetByLogin -> %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
 	}
 	return u, nil
 }
@@ -67,7 +70,10 @@ func (r *pgRepo) GetUserByID(ctx context.Context, id int64) (*domain.User, error
 		&u.ID, &u.Login, &u.PasswordVersion,
 		&u.Nickname, &u.CreatedAt, &u.UpdatedAt,
 	); err != nil {
-		return nil, fmt.Errorf("pgRepo.GetUserByID -> %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
 	}
 	return u, nil
 }
@@ -80,7 +86,10 @@ func (r *pgRepo) UpdateUserPassword(ctx context.Context, userID int64, passwordH
 	returning id
 	`
 	if err := r.db.QueryRow(ctx, updatePasswordByIDQuery, passwordHash, userID).Scan(&userID); err != nil {
-		return fmt.Errorf("pgRepo.UpdateUserPassword -> %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		}
+		return err
 	}
 	return nil
 }
@@ -96,7 +105,10 @@ func (r *pgRepo) UpdateNickname(ctx context.Context, userID int64, nickname stri
 	if err := r.db.QueryRow(ctx, updateNicknameQuery, nickname, userID).Scan(
 		&u.ID, &u.Login, &u.PasswordVersion, &u.Nickname, &u.CreatedAt, &u.UpdatedAt,
 	); err != nil {
-		return nil, fmt.Errorf("pgRepo.UpdateNickname -> %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, err
 	}
 	return u, nil
 }

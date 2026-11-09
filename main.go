@@ -111,7 +111,7 @@ func main() {
 	server := delivery.NewGRPCServer(logger, authUC)
 
 	s := grpc.NewServer(
-		grpc.UnaryInterceptor(delivery.AuthUnaryInterceptor(jwt)),
+		grpc.UnaryInterceptor(delivery.AuthUnaryInterceptor(jwt, logger)),
 	)
 	pb.RegisterAuthServer(s, server)
 

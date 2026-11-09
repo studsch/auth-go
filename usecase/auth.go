@@ -49,7 +49,7 @@ func (u *authUC) Register(
 ) (*domain.User, *domain.TokenPair, error) {
 	hashPasswd, err := hashPassword(password)
 	if err != nil {
-		return nil, nil, fmt.Errorf("usecase.Register -> password hash error: %w", err)
+		return nil, nil, err
 	}
 	user := &domain.User{
 		Login:        login,
@@ -59,14 +59,14 @@ func (u *authUC) Register(
 
 	user, err = u.dbRepo.CreateUser(ctx, user)
 	if err != nil {
-		return nil, nil, fmt.Errorf("usecase.Register -> %w", err)
+		return nil, nil, err
 	}
 
 	tokens, err := u.jwt.GeneratePair(
 		user.ID, user.Login, user.Nickname, user.PasswordVersion,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("usecase.Register -> %w", err)
+		return nil, nil, err
 	}
 
 	tokenPair := &domain.TokenPair{
@@ -83,18 +83,24 @@ func (u *authUC) Login(
 ) (*domain.User, *domain.TokenPair, error) {
 	user, err := u.dbRepo.GetUserByLogin(ctx, login)
 	if err != nil {
-		return nil, nil, fmt.Errorf("usecase.Login -> %w", err)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, nil, ErrUnauthenticated
+		}
+		return nil, nil, err
 	}
 
 	if err := comparePasswords(user.PasswordHash, password); err != nil {
-		return nil, nil, fmt.Errorf("usecase.Login -> compare password error %w", err)
+		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
+			return nil, nil, ErrUnauthenticated
+		}
+		return nil, nil, err
 	}
 
 	tokens, err := u.jwt.GeneratePair(
 		user.ID, user.Login, user.Nickname, user.PasswordVersion,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("usecase.Login -> %w", err)
+		return nil, nil, err
 	}
 
 	tokenPair := &domain.TokenPair{
@@ -110,17 +116,17 @@ func (u *authUC) Login(
 func (u *authUC) Logout(ctx context.Context, refreshToken string) error {
 	claims, err := u.jwt.ValidateRefreshToken(refreshToken)
 	if err != nil {
-		return fmt.Errorf("usecase.Logout -> validate refresh token %w", err)
+		return ErrInvalidToken
 	}
 
 	ttl := time.Until(claims.ExpiresAt.Time)
 	if ttl <= 0 {
-		return errors.New("usecase.Logout -> refresh token expired")
+		return ErrInvalidToken
 	}
 
 	_, err = u.redisRepo.BlacklistRefreshToken(ctx, claims.ID, ttl)
 	if err != nil {
-		return fmt.Errorf("usecase.Logout -> %w", err)
+		return err
 	}
 
 	return nil
@@ -131,48 +137,48 @@ func (u *authUC) RefreshTokens(
 ) (*domain.TokenPair, error) {
 	claims, err := u.jwt.ValidateRefreshToken(refreshToken)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.RefreshTokens -> validate refresh token %w", err)
+		return nil, ErrInvalidToken
 	}
 
 	blacklisted, err := u.redisRepo.IsRefreshTokenBlacklisted(ctx, claims.ID)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.RefreshTokens -> %w", err)
+		return nil, err
 	}
 	if blacklisted {
-		return nil, errors.New("usecase.RefreshTokens -> token in blacklist")
+		return nil, ErrInvalidToken
 	}
 
 	userID, err := strconv.ParseInt(claims.Subject, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.RefreshTokens -> %w", err)
+		return nil, ErrInvalidToken
 	}
 	user, err := u.dbRepo.GetUserByID(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.RefreshTokens -> %w", err)
+		return nil, err
 	}
 
 	if claims.PasswordVersion != user.PasswordVersion {
-		return nil, errors.New("usecase.RefreshTokens -> password version mismatch")
+		return nil, ErrUnauthenticated
 	}
 
 	newTokens, err := u.jwt.GeneratePair(
 		user.ID, user.Login, user.Nickname, user.PasswordVersion,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.RefreshTokens -> generate token pair -> %w", err)
+		return nil, err
 	}
 
 	ttl := time.Until(claims.ExpiresAt.Time)
 	if ttl <= 0 {
-		return nil, errors.New("usecase.RefreshTokens -> refresh token expired")
+		return nil, ErrInvalidToken
 	}
 
 	added, err := u.redisRepo.BlacklistRefreshToken(ctx, claims.ID, ttl)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.RefreshTokens -> %w", err)
+		return nil, err
 	}
 	if !added {
-		return nil, errors.New("usecase.RefreshTokens -> invalid token")
+		return nil, ErrInvalidToken
 	}
 
 	tokenPair := &domain.TokenPair{
@@ -187,18 +193,18 @@ func (u *authUC) RefreshTokens(
 func (u *authUC) RequestPasswordReset(ctx context.Context, login string) error {
 	user, err := u.dbRepo.GetUserByLogin(ctx, login)
 	if err != nil {
-		return fmt.Errorf("usecase.RequestPasswordReset -> %w", err)
+		return err
 	}
 
 	resetToken, err := generateResetToken()
 	if err != nil {
-		return fmt.Errorf("usecase.RequestPasswordReset -> generate reset token -> %w", err)
+		return err
 	}
 
 	if err := u.redisRepo.SavePasswordResetToken(
 		ctx, resetToken, user.ID, resetTokenTTL*time.Minute,
 	); err != nil {
-		return fmt.Errorf("usecase.RequestPasswordReset -> %w", err)
+		return err
 	}
 
 	fmt.Printf("ALARM! %s - token: %s\n", user.Login, resetToken)
@@ -209,17 +215,17 @@ func (u *authUC) RequestPasswordReset(ctx context.Context, login string) error {
 func (u *authUC) ResetPassword(ctx context.Context, resetToken, newPassword string) error {
 	hashPasswd, err := hashPassword(newPassword)
 	if err != nil {
-		return fmt.Errorf("usecase.ResetPassword -> password hash error: %w", err)
+		return err
 	}
 	userID, found, err := u.redisRepo.ConsumePasswordResetToken(ctx, resetToken)
 	if err != nil {
-		return fmt.Errorf("usecase.ResetPassword -> %w", err)
+		return err
 	}
 	if !found {
-		return errors.New("invalid reset token")
+		return ErrInvalidToken
 	}
 	if err := u.dbRepo.UpdateUserPassword(ctx, userID, hashPasswd); err != nil {
-		return fmt.Errorf("usecase.ResetPassword -> %w", err)
+		return err
 	}
 	return nil
 }
@@ -227,22 +233,22 @@ func (u *authUC) ResetPassword(ctx context.Context, resetToken, newPassword stri
 func (u *authUC) GetProfile(ctx context.Context, userID int64) (*domain.User, error) {
 	user, err := u.dbRepo.GetUserByID(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.GetProfile -> %w", err)
+		return nil, err
 	}
 	return user, nil
 }
 
 func (u *authUC) UpdateProfile(ctx context.Context, userID int64, login, nickname string) (*domain.User, error) {
 	if login != "" {
-		return nil, errors.New("login cannot be changed")
+		return nil, ErrInvalidArgument
 	}
 	if nickname == "" {
-		return nil, errors.New("no profile fields provided")
+		return nil, ErrInvalidArgument
 	}
 
 	user, err := u.dbRepo.UpdateNickname(ctx, userID, nickname)
 	if err != nil {
-		return nil, fmt.Errorf("usecase.UpdateProfile -> %w", err)
+		return nil, err
 	}
 
 	return user, nil
@@ -253,6 +259,9 @@ func hashPassword(p string) (string, error) {
 		[]byte(p), bcrypt.DefaultCost,
 	)
 	if err != nil {
+		if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+			return "", ErrInvalidArgument
+		}
 		return "", err
 	}
 	return string(hashedPassword), nil

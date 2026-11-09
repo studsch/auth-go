@@ -7,8 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -43,18 +41,18 @@ func NewJWT(
 	accessTTL time.Duration, refreshTTL time.Duration,
 ) (*JWT, error) {
 	if len(privateKey) != ed25519.PrivateKeySize {
-		return nil, errors.New("invalid private key")
+		return nil, ErrInvalidPrivateKey
 	}
 	if len(publicKey) != ed25519.PublicKeySize {
-		return nil, errors.New("invalid public key")
+		return nil, ErrInvalidPublicKey
 	}
 	derivedPublicKey := privateKey.Public().(ed25519.PublicKey)
 	if !bytes.Equal(derivedPublicKey, publicKey) {
-		return nil, errors.New("private and public keys do not match")
+		return nil, ErrKeysDontMatch
 	}
 
 	if accessTTL <= 0 || refreshTTL <= 0 {
-		return nil, errors.New("invalid token TTL")
+		return nil, ErrInvalidTokenTTL
 	}
 
 	out := &JWT{
@@ -86,12 +84,12 @@ func (j *JWT) GeneratePair(
 	}
 	accessToken, err := j.sign(accessClaims)
 	if err != nil {
-		return nil, fmt.Errorf("sign access token: %w", err)
+		return nil, err
 	}
 
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
-		return nil, fmt.Errorf("generate refresh JTI: %w", err)
+		return nil, err
 	}
 	jti := base64.RawURLEncoding.EncodeToString(b)
 	refreshClaims := &Claims{
@@ -106,7 +104,7 @@ func (j *JWT) GeneratePair(
 	}
 	refreshToken, err := j.sign(refreshClaims)
 	if err != nil {
-		return nil, fmt.Errorf("sign refresh token: %w", err)
+		return nil, err
 	}
 
 	return &TokenPair{
@@ -125,10 +123,10 @@ func (j *JWT) ValidateAccessToken(raw string) (*Claims, error) {
 	}
 
 	if claims.TokenType != "access" {
-		return nil, errors.New("wrong token type")
+		return nil, ErrWrongTokenType
 	}
 	if claims.Login == "" || claims.PasswordVersion != 0 || claims.ID != "" {
-		return nil, errors.New("invalid token")
+		return nil, ErrInvalidToken
 	}
 
 	return claims, nil
@@ -141,10 +139,10 @@ func (j *JWT) ValidateRefreshToken(raw string) (*Claims, error) {
 	}
 
 	if claims.TokenType != "refresh" {
-		return nil, errors.New("wrong token type")
+		return nil, ErrWrongTokenType
 	}
 	if claims.ID == "" || claims.PasswordVersion < 1 {
-		return nil, errors.New("invalid token")
+		return nil, ErrInvalidToken
 	}
 
 	return claims, nil
@@ -156,7 +154,7 @@ func (j *JWT) validate(raw string) (*Claims, error) {
 		raw, claims,
 		func(t *jwt.Token) (any, error) {
 			if t.Method.Alg() != jwt.SigningMethodEdDSA.Alg() {
-				return nil, errors.New("invalid token")
+				return nil, ErrInvalidToken
 			}
 			return j.publicKey, nil
 		},
@@ -167,20 +165,20 @@ func (j *JWT) validate(raw string) (*Claims, error) {
 		jwt.WithIssuedAt(),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("invalid token: %w", err)
+		return nil, err
 	}
 
 	if parsedToken == nil || !parsedToken.Valid {
-		return nil, errors.New("invalid token")
+		return nil, ErrInvalidToken
 	}
 
 	if claims.Subject == "" || claims.IssuedAt == nil {
-		return nil, errors.New("invalid token")
+		return nil, ErrInvalidToken
 	}
 
 	userID, err := strconv.ParseInt(claims.Subject, 10, 64)
 	if err != nil || userID <= 0 {
-		return nil, errors.New("invalid token")
+		return nil, ErrInvalidToken
 	}
 
 	return claims, nil
@@ -194,15 +192,15 @@ func (j *JWT) sign(claims *Claims) (string, error) {
 func ParseEd25519PrivateKeyPEM(data []byte) (ed25519.PrivateKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil {
-		return nil, errors.New("invalid private key PEM")
+		return nil, ErrInvalidPrivateKeyPEM
 	}
 	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("parse private key: %w", err)
+		return nil, err
 	}
 	privateKey, ok := key.(ed25519.PrivateKey)
 	if !ok {
-		return nil, errors.New("key is not Ed25519")
+		return nil, ErrKeyIsNotType
 	}
 	return privateKey, nil
 }
@@ -210,15 +208,15 @@ func ParseEd25519PrivateKeyPEM(data []byte) (ed25519.PrivateKey, error) {
 func ParseEd25519PublicKeyPEM(data []byte) (ed25519.PublicKey, error) {
 	block, _ := pem.Decode(data)
 	if block == nil {
-		return nil, errors.New("invalid public key PEM")
+		return nil, ErrInvalidPublicKeyPEM
 	}
 	key, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("parse public key: %w", err)
+		return nil, err
 	}
 	publicKey, ok := key.(ed25519.PublicKey)
 	if !ok {
-		return nil, errors.New("key is not Ed25519")
+		return nil, ErrKeyIsNotType
 	}
 	return publicKey, nil
 }

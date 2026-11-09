@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -31,7 +30,7 @@ func (r *redisRepo) IsRefreshTokenBlacklisted(ctx context.Context, jti string) (
 	key := "auth:refresh:blacklist:" + jti
 	n, err := r.client.Exists(ctx, key).Result()
 	if err != nil {
-		return false, fmt.Errorf("redisRepo.IsRefreshTokenBlacklisted -> %w", err)
+		return false, err
 	}
 	return n > 0, nil
 }
@@ -42,7 +41,7 @@ func (r *redisRepo) SavePasswordResetToken(
 	key := resetTokenKey(resetToken)
 	err := r.client.Set(ctx, key, strconv.FormatInt(userID, 10), ttl).Err()
 	if err != nil {
-		return fmt.Errorf("redisRepo.SavePasswordResetToken -> %w", err)
+		return err
 	}
 	return nil
 }
@@ -56,12 +55,12 @@ func (r *redisRepo) ConsumePasswordResetToken(
 		return 0, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("redisRepo.ConsumePasswordResetToken -> %w", err)
+		return 0, false, err
 	}
 
 	userID, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || userID <= 0 {
-		return 0, false, errors.New("redisRepo.ConsumePasswordResetToken -> invalid user ID in reset token")
+		return 0, false, errors.New("invalid user ID stored for password reset token")
 	}
 	return userID, true, nil
 }
