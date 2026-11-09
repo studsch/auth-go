@@ -11,6 +11,12 @@ services:
     volumes:
       - psql_data:/var/lib/postgresql
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
 
   redis:
     image: redis:8-alpine
@@ -20,13 +26,21 @@ services:
     volumes:
       - redis_data:/data
     command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
 
   app:
     build: .
     container_name: auth_app
     depends_on:
-      - psql
-      - redis
+      psql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       SERVER_PORT: ${SERVER_PORT}
       POSTGRES_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@psql:${POSTGRES_PORT}/${POSTGRES_DB}?sslmode=disable"
