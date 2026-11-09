@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package auth;
+
+option go_package = "auth/genproto/auth";
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+service Auth {
+  rpc Register(RegisterRequest) returns (AuthResponse);
+  rpc Login(LoginRequest) returns (AuthResponse);
+  rpc Logout(LogoutRequest) returns (google.protobuf.Empty);
+  rpc RefreshTokens(RefreshTokensRequest) returns (TokenPair);
+  rpc RequestPasswordReset(RequestPasswordResetRequest)
+    returns (RequestPasswordResetResponse);
+  rpc ResetPassword(ResetPasswordRequest) returns (google.protobuf.Empty);
+  rpc GetProfile(google.protobuf.Empty) returns (UserProfile);
+  rpc UpdateProfile(UpdateProfileRequest) returns (UserProfile);
+}
+
+message UserProfile {
+  int32 id = 1;
+  string login = 2;
+  string nickname = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+message TokenPair {
+  string access_token = 1;
+  string refresh_token = 2;
+
+  int64 access_expires_in_seconds = 3;
+  int64 refresh_expires_in_seconds = 4;
+}
+
+message RegisterRequest {
+  string login = 1;
+  string password = 2;
+  string nickname = 3;
+}
+
+message AuthResponse {
+  UserProfile user = 1;
+  TokenPair tokens = 2;
+}
+
+message LoginRequest {
+  string login = 1;
+  string password = 2;
+}
+
+message LogoutRequest {
+  string refresh_token = 1;
+}
+
+message RefreshTokensRequest {
+  string refresh_token = 1;
+}
+
+message RequestPasswordResetRequest {
+  string login = 1;
+}
+
+message RequestPasswordResetResponse {
+  string message = 1;
+}
+
+message ResetPasswordRequest {
+  string reset_token = 1;
+  string new_password = 2;
+}
+
+message UpdateProfileRequest {
+  optional string login = 1;
+  optional string nickname = 2;
+}

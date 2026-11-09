@@ -1,0 +1,45 @@
+services:
+  psql:
+    image: postgres:18-alpine
+    container_name: auth_psql
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - psql_data:/var/lib/postgresql
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  redis:
+    image: redis:8-alpine
+    container_name: auth_redis
+    ports:
+      - "${REDIS_PORT}:6379"
+    volumes:
+      - redis_data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+
+  app:
+    build: .
+    container_name: auth_app
+    depends_on:
+      - psql
+      - redis
+    environment:
+      SERVER_PORT: ${SERVER_PORT}
+      POSTGRES_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@psql:${POSTGRES_PORT}/${POSTGRES_DB}?sslmode=disable"
+      REDIS_ADDR: "redis:${REDIS_PORT}"
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DB: ${REDIS_DB}
+      ACCESS_TTL: ${ACCESS_TTL}
+      REFRESH_TTL: ${REFRESH_TTL}
+    ports:
+      - "${SERVER_PORT}:${SERVER_PORT}"
+    volumes:
+      - ./keys:/app/keys:ro
+
+volumes:
+  psql_data:
+  redis_data:
